@@ -1,0 +1,228 @@
+cc -Wall -Wextra -Werror -pthread -g -Iinc src/Deltaq.c src/Test_deltaq.c -o test_deltaq
+cc -Wall -Wextra -Werror -pthread -g -Iinc -fsanitize=address,undefined src/Deltaq.c src/Test_deltaq.c -o test_asan
+cc -Wall -Wextra -Werror -pthread -g -Iinc -fsanitize=thread src/Deltaq.c src/Test_deltaq.c -o test_tsan
+./test_deltaq
+==================================================================
+TC-1.1  Delta Ordering
+------------------------------------------------------------------
+Scenario : Enqueue jobs with ascending delays: 100ms, 250ms, 500ms.
+Expected : deltas = [100,150,250]; execution order = 100ms, 250ms, 500ms; ran early = 0
+Actual   : deltas = [100,150,250]; execution order = 100ms, 250ms, 500ms; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-1.2  Delta Ordering
+------------------------------------------------------------------
+Scenario : Submit out-of-order and tied delays: 400ms, 100ms, 250ms, 100ms.
+Expected : deltas = [100,0,150,150]; both 100ms jobs released first, in submit order: yes; then 250ms, then 400ms: yes; ran early = 0
+Actual   : deltas = [100,0,150,150]; both 100ms jobs released first, in submit order: yes; then 250ms, then 400ms: yes; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-1.3  Delta Ordering
+------------------------------------------------------------------
+Scenario : Submit a 0ms delay job on an empty queue and on an active queue.
+Expected : 0ms job runs promptly (<= 5 ms) in both cases; other jobs ran in order 200ms, 300ms: yes; ran early = 0
+Actual   : 0ms job ran after 0 ms (empty queue) and 0 ms (active queue); other jobs ran in order 200ms, 300ms: yes; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-2.1  Time & Expiration
+------------------------------------------------------------------
+Scenario : Schedule 100ms, 150ms, 200ms, 600ms; advance time by 250ms in one step.
+Expected : released 3 jobs (100ms, 150ms, 200ms in order: yes); remaining deltas = [350]
+Actual   : released 3 jobs (100ms, 150ms, 200ms in order: yes); remaining deltas = [350]
+Result   : PASS
+
+==================================================================
+TC-2.2  Time & Expiration
+------------------------------------------------------------------
+Scenario : Schedule 120ms, 300ms, 500ms; advance in 50ms ticks.
+Expected : 120ms job fired at 150, 300ms at 300, 500ms at 500 (first tick at or after each delay, never before)
+Actual   : 120ms job fired at 150, 300ms at 300, 500ms at 500
+Result   : PASS
+
+==================================================================
+TC-2.3  Time & Expiration
+------------------------------------------------------------------
+Scenario : Advance time when the delta queue is empty.
+Expected : advance(100) released 0, advance(0) released 0, advance(-5) returned -1; queues empty: yes
+Actual   : advance(100) released 0, advance(0) released 0, advance(-5) returned -1; queues empty: yes
+Result   : PASS
+
+==================================================================
+TC-3.1  Worker Sync
+------------------------------------------------------------------
+Scenario : 8 workers, 1000 jobs with mixed delays; per-job atomic run counter and due time.
+Expected : jobs that ran exactly once = 1000/1000; ran early = 0 (freed once: checked by ASan)
+Actual   : jobs that ran exactly once = 1000/1000; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-3.2  Worker Sync
+------------------------------------------------------------------
+Scenario : Start 8 workers; no job matures for 500ms.
+Expected : CPU used while waiting < 50 ms (busy-spinning would use ~1000 ms per core); jobs run = 0
+Actual   : CPU used while waiting = 0.1 ms; jobs run = 0
+Result   : PASS
+
+==================================================================
+TC-3.3  Shutdown
+------------------------------------------------------------------
+Scenario : Shut down while jobs are mid-execution (30ms each), 20 ready, 20 pending in the delta queue.
+Expected : shutdown returns (no deadlock, all threads joined); ready jobs run = 20/20; pending jobs run = 0 (freed; no leak: checked by ASan)
+Actual   : shutdown returned in 112 ms; ready jobs run = 20/20; pending jobs run = 0
+Result   : PASS
+
+==================================================================
+SUMMARY: 9/9 passed  ->  ALL TESTS PASSED
+./test_asan
+==================================================================
+TC-1.1  Delta Ordering
+------------------------------------------------------------------
+Scenario : Enqueue jobs with ascending delays: 100ms, 250ms, 500ms.
+Expected : deltas = [100,150,250]; execution order = 100ms, 250ms, 500ms; ran early = 0
+Actual   : deltas = [100,150,250]; execution order = 100ms, 250ms, 500ms; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-1.2  Delta Ordering
+------------------------------------------------------------------
+Scenario : Submit out-of-order and tied delays: 400ms, 100ms, 250ms, 100ms.
+Expected : deltas = [100,0,150,150]; both 100ms jobs released first, in submit order: yes; then 250ms, then 400ms: yes; ran early = 0
+Actual   : deltas = [100,0,150,150]; both 100ms jobs released first, in submit order: yes; then 250ms, then 400ms: yes; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-1.3  Delta Ordering
+------------------------------------------------------------------
+Scenario : Submit a 0ms delay job on an empty queue and on an active queue.
+Expected : 0ms job runs promptly (<= 5 ms) in both cases; other jobs ran in order 200ms, 300ms: yes; ran early = 0
+Actual   : 0ms job ran after 4 ms (empty queue) and 1 ms (active queue); other jobs ran in order 200ms, 300ms: yes; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-2.1  Time & Expiration
+------------------------------------------------------------------
+Scenario : Schedule 100ms, 150ms, 200ms, 600ms; advance time by 250ms in one step.
+Expected : released 3 jobs (100ms, 150ms, 200ms in order: yes); remaining deltas = [350]
+Actual   : released 3 jobs (100ms, 150ms, 200ms in order: yes); remaining deltas = [350]
+Result   : PASS
+
+==================================================================
+TC-2.2  Time & Expiration
+------------------------------------------------------------------
+Scenario : Schedule 120ms, 300ms, 500ms; advance in 50ms ticks.
+Expected : 120ms job fired at 150, 300ms at 300, 500ms at 500 (first tick at or after each delay, never before)
+Actual   : 120ms job fired at 150, 300ms at 300, 500ms at 500
+Result   : PASS
+
+==================================================================
+TC-2.3  Time & Expiration
+------------------------------------------------------------------
+Scenario : Advance time when the delta queue is empty.
+Expected : advance(100) released 0, advance(0) released 0, advance(-5) returned -1; queues empty: yes
+Actual   : advance(100) released 0, advance(0) released 0, advance(-5) returned -1; queues empty: yes
+Result   : PASS
+
+==================================================================
+TC-3.1  Worker Sync
+------------------------------------------------------------------
+Scenario : 8 workers, 1000 jobs with mixed delays; per-job atomic run counter and due time.
+Expected : jobs that ran exactly once = 1000/1000; ran early = 0 (freed once: checked by ASan)
+Actual   : jobs that ran exactly once = 1000/1000; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-3.2  Worker Sync
+------------------------------------------------------------------
+Scenario : Start 8 workers; no job matures for 500ms.
+Expected : CPU used while waiting < 50 ms (busy-spinning would use ~1000 ms per core); jobs run = 0
+Actual   : CPU used while waiting = 0.1 ms; jobs run = 0
+Result   : PASS
+
+==================================================================
+TC-3.3  Shutdown
+------------------------------------------------------------------
+Scenario : Shut down while jobs are mid-execution (30ms each), 20 ready, 20 pending in the delta queue.
+Expected : shutdown returns (no deadlock, all threads joined); ready jobs run = 20/20; pending jobs run = 0 (freed; no leak: checked by ASan)
+Actual   : shutdown returned in 133 ms; ready jobs run = 20/20; pending jobs run = 0
+Result   : PASS
+
+==================================================================
+SUMMARY: 9/9 passed  ->  ALL TESTS PASSED
+./test_tsan
+==================================================================
+TC-1.1  Delta Ordering
+------------------------------------------------------------------
+Scenario : Enqueue jobs with ascending delays: 100ms, 250ms, 500ms.
+Expected : deltas = [100,150,250]; execution order = 100ms, 250ms, 500ms; ran early = 0
+Actual   : deltas = [100,150,250]; execution order = 100ms, 250ms, 500ms; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-1.2  Delta Ordering
+------------------------------------------------------------------
+Scenario : Submit out-of-order and tied delays: 400ms, 100ms, 250ms, 100ms.
+Expected : deltas = [100,0,150,150]; both 100ms jobs released first, in submit order: yes; then 250ms, then 400ms: yes; ran early = 0
+Actual   : deltas = [100,0,150,150]; both 100ms jobs released first, in submit order: yes; then 250ms, then 400ms: yes; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-1.3  Delta Ordering
+------------------------------------------------------------------
+Scenario : Submit a 0ms delay job on an empty queue and on an active queue.
+Expected : 0ms job runs promptly (<= 5 ms) in both cases; other jobs ran in order 200ms, 300ms: yes; ran early = 0
+Actual   : 0ms job ran after 1 ms (empty queue) and 1 ms (active queue); other jobs ran in order 200ms, 300ms: yes; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-2.1  Time & Expiration
+------------------------------------------------------------------
+Scenario : Schedule 100ms, 150ms, 200ms, 600ms; advance time by 250ms in one step.
+Expected : released 3 jobs (100ms, 150ms, 200ms in order: yes); remaining deltas = [350]
+Actual   : released 3 jobs (100ms, 150ms, 200ms in order: yes); remaining deltas = [350]
+Result   : PASS
+
+==================================================================
+TC-2.2  Time & Expiration
+------------------------------------------------------------------
+Scenario : Schedule 120ms, 300ms, 500ms; advance in 50ms ticks.
+Expected : 120ms job fired at 150, 300ms at 300, 500ms at 500 (first tick at or after each delay, never before)
+Actual   : 120ms job fired at 150, 300ms at 300, 500ms at 500
+Result   : PASS
+
+==================================================================
+TC-2.3  Time & Expiration
+------------------------------------------------------------------
+Scenario : Advance time when the delta queue is empty.
+Expected : advance(100) released 0, advance(0) released 0, advance(-5) returned -1; queues empty: yes
+Actual   : advance(100) released 0, advance(0) released 0, advance(-5) returned -1; queues empty: yes
+Result   : PASS
+
+==================================================================
+TC-3.1  Worker Sync
+------------------------------------------------------------------
+Scenario : 8 workers, 1000 jobs with mixed delays; per-job atomic run counter and due time.
+Expected : jobs that ran exactly once = 1000/1000; ran early = 0 (freed once: checked by ASan)
+Actual   : jobs that ran exactly once = 1000/1000; ran early = 0
+Result   : PASS
+
+==================================================================
+TC-3.2  Worker Sync
+------------------------------------------------------------------
+Scenario : Start 8 workers; no job matures for 500ms.
+Expected : CPU used while waiting < 50 ms (busy-spinning would use ~1000 ms per core); jobs run = 0
+Actual   : CPU used while waiting = 0.3 ms; jobs run = 0
+Result   : PASS
+
+==================================================================
+TC-3.3  Shutdown
+------------------------------------------------------------------
+Scenario : Shut down while jobs are mid-execution (30ms each), 20 ready, 20 pending in the delta queue.
+Expected : shutdown returns (no deadlock, all threads joined); ready jobs run = 20/20; pending jobs run = 0 (freed; no leak: checked by ASan)
+Actual   : shutdown returned in 117 ms; ready jobs run = 20/20; pending jobs run = 0
+Result   : PASS
+
+==================================================================
+SUMMARY: 9/9 passed  ->  ALL TESTS PASSED
