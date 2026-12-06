@@ -19,6 +19,8 @@
 struct client {
     int  fd;              // -1 = empty slot
     char name[NAME_LEN];  // "" = not registered yet
+    char   inbuf[BUF_SIZE];   // bytes received from this client, not processed yet
+    size_t inlen;             // how many bytes are waiting in inbuf
 };
 
 volatile sig_atomic_t stop = 0;
@@ -28,18 +30,70 @@ void signal_handler(int sig) {
     stop = 1;
 }
 
+// Write ALL len bytes to fd. write() may write only part of the data
+// (a "short write"), so keep writing the rest until everything is sent.
+// Returns 0 on success, -1 on error.
+static int write_all(int fd, const char *buf, size_t len) {
+    size_t sent = 0;                       // how many bytes were written so far
+    while (sent < len) {
+        ssize_t w = write(fd, buf + sent, len - sent);   // try to write what is left
+        if (w == -1) {
+            if (errno == EINTR) {
+                continue;                  // interrupted by a signal: just try again
+            }
+            return -1;                     // real error
+        }
+        sent += (size_t)w;                 // move forward by what was actually written
+    }
+    return 0;
+}
+
 // Print a formatted message (like printf) to every registered client
 // except except_fd (-1 = send to all)
 void broadcast(struct client *clients, int except_fd, const char *message_format, ...) {
+    // 1. Build the message once, into a local buffer
+    char out[NAME_LEN + BUF_SIZE + 32];
+    va_list args;
+    va_start(args, message_format);
+    int len = vsnprintf(out, sizeof(out), message_format, args);
+    va_end(args);
+    if (len < 0) {
+        return;
+    }
+    if ((size_t)len >= sizeof(out)) {
+        len = sizeof(out) - 1;              // message was cut to fit the buffer
+    }
+
+    // 2. Send it to every registered client except the sender
     for (int i = 0; i < MAX_CLIENTS; i++) {
         if (clients[i].fd == -1)           continue;   // empty slot
         if (clients[i].fd == except_fd)    continue;   // don't send back to the sender
         if (clients[i].name[0] == '\0')    continue;   // not registered yet
 
-        va_list args;
-        va_start(args, message_format);
-        vdprintf(clients[i].fd, message_format, args);            // printf into the client's socket
-        va_end(args);
+        if (write_all(clients[i].fd, out, (size_t)len) == -1) {
+            perror("write");
+        }
+    }
+}
+
+// Handle ONE complete line (without the '\n') that came from client idx
+void handle_line(struct client *clients, int idx, char *line) {
+    struct client *c = &clients[idx];
+
+    line[strcspn(line, "\r")] = '\0';   // remove '\r' if the sender used "\r\n"
+    if (line[0] == '\0') {
+        return;                          // empty line: ignore
+    }
+
+    if (c->name[0] == '\0') {
+        // First line = username -> announce join
+        strncpy(c->name, line, NAME_LEN - 1);
+        c->name[NAME_LEN - 1] = '\0';
+        printf("Registered: %s\n", c->name);
+        broadcast(clients, c->fd, "*** %s joined ***\n", c->name);
+    } else {
+        // Chat message -> forward to everyone else
+        broadcast(clients, c->fd, "%s: %s\n", c->name, line);
     }
 }
 
@@ -101,12 +155,12 @@ int main(void) {
     }
 
     struct epoll_event epoll_array[MAX_EVENTS];
-    char buffer[BUF_SIZE];
     struct client clients[MAX_CLIENTS];
     int num_clients = 0;
     for (int i = 0; i < MAX_CLIENTS; i++) {
         clients[i].fd = -1;          // no client
         clients[i].name[0] = '\0';   // not registered yet
+        clients[i].inlen = 0;        // empty buffer
     }
 
     printf("Server listening on %s\n", SOCK_CHAT);
@@ -138,7 +192,8 @@ int main(void) {
 
                 if (num_clients >= MAX_CLIENTS) {
                     printf("Maximum clients reached. Rejecting new connection.\n");
-                    dprintf(client_fd, "Server is full, try again later\n");
+                    const char *full_msg = "Server is full, try again later\n";
+                    write_all(client_fd, full_msg, strlen(full_msg));
                     close(client_fd);
                     continue;
                 }
@@ -157,6 +212,7 @@ int main(void) {
                     if (clients[j].fd == -1) {
                         clients[j].fd = client_fd;
                         clients[j].name[0] = '\0';
+                        clients[j].inlen = 0;
                         num_clients++;
                         break;
                     }
@@ -164,46 +220,55 @@ int main(void) {
                 printf("Client connected (fd %d)\n", client_fd);
 
             } else {
-                // ---------- Message from an existing client ----------
-                ssize_t bytes_read = read(fd, buffer, sizeof(buffer) - 1);
+                // ---------- Data from an existing client ----------
+
+                // Find this client's slot (we need it before read: each client has its own buffer)
+                int idx = -1;
+                for (int j = 0; j < MAX_CLIENTS; j++) {
+                    if (clients[j].fd == fd) {
+                        idx = j;
+                        break;
+                    }
+                }
+                if (idx == -1) {
+                    continue;   // should not happen
+                }
+                struct client *c = &clients[idx];
+
+                // Append the new bytes AFTER what is already waiting in this client's buffer
+                ssize_t bytes_read = read(fd, c->inbuf + c->inlen, BUF_SIZE - 1 - c->inlen);
 
                 if (bytes_read > 0) {
-                    buffer[bytes_read] = '\0';                // make it a string
-                    buffer[strcspn(buffer, "\r\n")] = '\0';   // strip newline
+                    c->inlen += bytes_read;
 
-                    // Find this client's slot
-                    int idx = -1;
-                    for (int j = 0; j < MAX_CLIENTS; j++) {
-                        if (clients[j].fd == fd) {
-                            idx = j;
-                            break;
-                        }
-                    }
-                    if (idx == -1) {
-                        continue;   // should not happen
+                    // Take out every complete line (ending with '\n')
+                    c->inbuf[c->inlen] = '\0';          // make the buffer a string
+                    char *line = c->inbuf;              // the first line starts at the beginning
+                    char *nl;
+
+                    while ((nl = strchr(line, '\n')) != NULL) {
+                        *nl = '\0';                     // cut the line where the '\n' was
+                        handle_line(clients, idx, line);
+                        line = nl + 1;                  // the next line starts after the '\n'
                     }
 
-                    if (buffer[0] == '\0') {
-                        continue;   // empty line: ignore
+                    // Keep the unfinished part (no '\n' yet) at the start of the buffer
+                    size_t left = strlen(line);
+                    memmove(c->inbuf, line, left);
+                    c->inlen = left;
+
+                    // Buffer full and still no '\n': treat what we have as one line
+                    if (c->inlen == BUF_SIZE - 1) {
+                        c->inbuf[c->inlen] = '\0';
+                        handle_line(clients, idx, c->inbuf);
+                        c->inlen = 0;
                     }
-
-                    if (clients[idx].name[0] == '\0') {
-                        // First message = username -> announce join
-                        strncpy(clients[idx].name, buffer, NAME_LEN - 1);
-                        clients[idx].name[NAME_LEN - 1] = '\0';
-                        printf("Registered: %s\n", clients[idx].name);
-
-                        broadcast(clients, fd, "*** %s joined ***\n", clients[idx].name);
-                    } else {
-                        // Chat message -> forward to everyone else
-                        broadcast(clients, fd, "%s: %s\n", clients[idx].name, buffer);
-                    }
-
-                } else if (bytes_read == -1) {
-                    perror("read");
 
                 } else {
-                    // bytes_read == 0 -> client disconnected
+                    // bytes_read == 0 (disconnected) or -1 (error) -> remove client
+                    if (bytes_read == -1) {
+                        perror("read");
+                    }
                     printf("Client disconnected (fd %d)\n", fd);
                     close(fd);
 
@@ -215,6 +280,7 @@ int main(void) {
                             }
                             clients[j].fd = -1;
                             clients[j].name[0] = '\0';
+                            clients[j].inlen = 0;
                             num_clients--;
                             break;
                         }
