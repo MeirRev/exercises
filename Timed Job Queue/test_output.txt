@@ -1,6 +1,3 @@
-cc -Wall -Wextra -Werror -pthread -g -Iinc src/Deltaq.c src/Test_deltaq.c -o test_deltaq
-cc -Wall -Wextra -Werror -pthread -g -Iinc -fsanitize=address,undefined src/Deltaq.c src/Test_deltaq.c -o test_asan
-cc -Wall -Wextra -Werror -pthread -g -Iinc -fsanitize=thread src/Deltaq.c src/Test_deltaq.c -o test_tsan
 ./test_deltaq
 ==================================================================
 TC-1.1  Delta Ordering
@@ -23,7 +20,7 @@ TC-1.3  Delta Ordering
 ------------------------------------------------------------------
 Scenario : Submit a 0ms delay job on an empty queue and on an active queue.
 Expected : 0ms job runs promptly (<= 5 ms) in both cases; other jobs ran in order 200ms, 300ms: yes; ran early = 0
-Actual   : 0ms job ran after 0 ms (empty queue) and 0 ms (active queue); other jobs ran in order 200ms, 300ms: yes; ran early = 0
+Actual   : 0ms job ran after 0 ms (empty queue) and 1 ms (active queue); other jobs ran in order 200ms, 300ms: yes; ran early = 0
 Result   : PASS
 
 ==================================================================
@@ -63,7 +60,7 @@ TC-3.2  Worker Sync
 ------------------------------------------------------------------
 Scenario : Start 8 workers; no job matures for 500ms.
 Expected : CPU used while waiting < 50 ms (busy-spinning would use ~1000 ms per core); jobs run = 0
-Actual   : CPU used while waiting = 0.1 ms; jobs run = 0
+Actual   : CPU used while waiting = 0.2 ms; jobs run = 0
 Result   : PASS
 
 ==================================================================
@@ -98,7 +95,7 @@ TC-1.3  Delta Ordering
 ------------------------------------------------------------------
 Scenario : Submit a 0ms delay job on an empty queue and on an active queue.
 Expected : 0ms job runs promptly (<= 5 ms) in both cases; other jobs ran in order 200ms, 300ms: yes; ran early = 0
-Actual   : 0ms job ran after 4 ms (empty queue) and 1 ms (active queue); other jobs ran in order 200ms, 300ms: yes; ran early = 0
+Actual   : 0ms job ran after 3 ms (empty queue) and 1 ms (active queue); other jobs ran in order 200ms, 300ms: yes; ran early = 0
 Result   : PASS
 
 ==================================================================
@@ -138,7 +135,7 @@ TC-3.2  Worker Sync
 ------------------------------------------------------------------
 Scenario : Start 8 workers; no job matures for 500ms.
 Expected : CPU used while waiting < 50 ms (busy-spinning would use ~1000 ms per core); jobs run = 0
-Actual   : CPU used while waiting = 0.1 ms; jobs run = 0
+Actual   : CPU used while waiting = 0.3 ms; jobs run = 0
 Result   : PASS
 
 ==================================================================
@@ -146,7 +143,7 @@ TC-3.3  Shutdown
 ------------------------------------------------------------------
 Scenario : Shut down while jobs are mid-execution (30ms each), 20 ready, 20 pending in the delta queue.
 Expected : shutdown returns (no deadlock, all threads joined); ready jobs run = 20/20; pending jobs run = 0 (freed; no leak: checked by ASan)
-Actual   : shutdown returned in 133 ms; ready jobs run = 20/20; pending jobs run = 0
+Actual   : shutdown returned in 146 ms; ready jobs run = 20/20; pending jobs run = 0
 Result   : PASS
 
 ==================================================================
@@ -213,7 +210,7 @@ TC-3.2  Worker Sync
 ------------------------------------------------------------------
 Scenario : Start 8 workers; no job matures for 500ms.
 Expected : CPU used while waiting < 50 ms (busy-spinning would use ~1000 ms per core); jobs run = 0
-Actual   : CPU used while waiting = 0.3 ms; jobs run = 0
+Actual   : CPU used while waiting = 0.5 ms; jobs run = 0
 Result   : PASS
 
 ==================================================================
@@ -221,7 +218,7 @@ TC-3.3  Shutdown
 ------------------------------------------------------------------
 Scenario : Shut down while jobs are mid-execution (30ms each), 20 ready, 20 pending in the delta queue.
 Expected : shutdown returns (no deadlock, all threads joined); ready jobs run = 20/20; pending jobs run = 0 (freed; no leak: checked by ASan)
-Actual   : shutdown returned in 117 ms; ready jobs run = 20/20; pending jobs run = 0
+Actual   : shutdown returned in 113 ms; ready jobs run = 20/20; pending jobs run = 0
 Result   : PASS
 
 ==================================================================

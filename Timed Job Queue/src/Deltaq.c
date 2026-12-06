@@ -25,21 +25,21 @@ int ts_before(struct timespec a, struct timespec b)
 /* Milliseconds from 'from' to 'to', rounded up; 0 if 'to' is not after 'from'. */
 static long ms_since_ceil(struct timespec from, struct timespec to)
 {
-    long ns = (to.tv_sec - from.tv_sec) * 1000000000L
-            + (to.tv_nsec - from.tv_nsec);
+    long long ns = (long long)(to.tv_sec - from.tv_sec) * 1000000000LL
+                 + (to.tv_nsec - from.tv_nsec);
     if (ns <= 0)
         return 0;
-    return (ns + 999999L) / 1000000L;
+    return (long)((ns + 999999LL) / 1000000LL);
 }
 
 /* Milliseconds from 'from' to 'to', rounded down; 0 if 'to' is not after 'from'. */
 static long ms_since_floor(struct timespec from, struct timespec to)
 {
-    long ns = (to.tv_sec - from.tv_sec) * 1000000000L
-            + (to.tv_nsec - from.tv_nsec);
+    long long ns = (long long)(to.tv_sec - from.tv_sec) * 1000000000LL
+                 + (to.tv_nsec - from.tv_nsec);
     if (ns <= 0)
         return 0;
-    return ns / 1000000L;
+    return (long)(ns / 1000000LL);
 }
 
 /* ---------- init / destroy ---------- */
@@ -155,6 +155,7 @@ static int advance_locked(struct job_queue *q, long elapsed_ms)
         struct job *job = q->delta_head;
         elapsed_ms -= job->delta_ms;
         q->delta_head = job->next;
+        job->delta_ms = 0;                                  /* a ready job has nothing left to wait */
         ready_push(q, job);
         pthread_cond_signal(&q->ready_cond);
         released++;
